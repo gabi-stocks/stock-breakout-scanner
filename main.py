@@ -23,6 +23,23 @@ def get_detailed_info(ticker):
         return news_html, ins_val
     except: return "No News", "No Data"
 
+REMOVED_URL = "https://raw.githubusercontent.com/gabi-stocks/onestockbreakup/main/removed.txt"
+
+
+def drop_removed(tickers):
+    """Drop stocks the user deleted on the stock dashboard. If the list can't be read, keep all."""
+    try:
+        resp = requests.get(REMOVED_URL, timeout=20)
+        resp.raise_for_status()
+    except Exception as e:
+        print(f"WARNING: deleted-stocks list not read ({e}) - scanning without it")
+        return tickers
+    gone = {l.split("#")[0].strip().upper().replace(".", "-") for l in resp.text.splitlines()} - {""}
+    kept = [t for t in tickers if str(t).upper().replace(".", "-") not in gone]
+    print(f"Deleted on the dashboard: {len(tickers) - len(kept)} stocks skipped")
+    return kept
+
+
 def run_scanner():
     print("Starting Focused Scan (Approaching MA150 from Below)...")
     tickers = []
@@ -43,7 +60,7 @@ def run_scanner():
         print("Wiki fetch failed, using backup...")
         tickers = ["AAPL", "NVDA", "TSLA", "MSFT", "AMD", "META", "AMZN", "GOOGL"]
 
-    tickers = list(set([str(t).replace('.', '-') for t in tickers]))
+    tickers = drop_removed(list(set([str(t).replace('.', '-') for t in tickers])))
     results = []
     print(f"Scanning {len(tickers)} stocks...")
 
