@@ -43,7 +43,7 @@ jobs:
           git pull --rebase origin main
           git stash pop || echo "No changes to pop"
           
-          git add index.html
+          git add index.html universe.json
           git commit -m "Automated stock scan update" || echo "No changes to commit"
           git push origin main
 
@@ -52,6 +52,20 @@ jobs:
         with:
           path: '.'
 
-      - name: Deploy to GitHub Pages
-        id: deployment
+      # A just-uploaded artifact is sometimes not visible yet (failed 31.12.2026): wait and retry.
+      - name: Wait before deploy
+        run: sleep 15
+
+      - name: Deploy to GitHub Pages (attempt 1)
+        id: deploy1
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Wait before retry
+        if: steps.deploy1.outcome == 'failure'
+        run: sleep 90
+
+      - name: Deploy to GitHub Pages (attempt 2)
+        id: deploy2
+        if: steps.deploy1.outcome == 'failure'
         uses: actions/deploy-pages@v4

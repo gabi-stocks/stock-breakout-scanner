@@ -2,7 +2,9 @@ import yfinance as yf
 import pandas as pd
 import datetime
 import requests
-import time
+import sys
+
+from universe import get_universe
 
 def get_detailed_info(ticker):
     """משיכת חדשות ונתוני אינסיידרים"""
@@ -49,25 +51,9 @@ def drop_removed(tickers):
 
 def run_scanner():
     print("Starting Focused Scan (Approaching MA150 from Below)...")
-    tickers = []
-    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'}
-
-    # משיכת מניות S&P 500 ו-Nasdaq 100
-    try:
-        url_sp = 'https://en.wikipedia.org/wiki/List_of_S%26P_500_companies'
-        resp_sp = requests.get(url_sp, headers=headers)
-        sp500 = pd.read_html(resp_sp.text)[0]['Symbol'].tolist()
-        tickers.extend(sp500)
-        
-        url_nas = 'https://en.wikipedia.org/wiki/Nasdaq-100'
-        resp_nas = requests.get(url_nas, headers=headers)
-        nasdaq = pd.read_html(resp_nas.text)[4]['Ticker'].tolist()
-        tickers.extend(nasdaq)
-    except: 
-        print("Wiki fetch failed, using backup...")
-        tickers = ["AAPL", "NVDA", "TSLA", "MSFT", "AMD", "META", "AMZN", "GOOGL"]
-
-    tickers = drop_removed(list(set([str(t).replace('.', '-') for t in tickers])))
+    tickers, list_notes = get_universe()
+    tickers = drop_removed(tickers)
+    failures = 0
     results = []
     print(f"Scanning {len(tickers)} stocks...")
 
@@ -76,7 +62,10 @@ def run_scanner():
             if i % 50 == 0: print(f"Progress: {i}/{len(tickers)}")
             df = yf.download(ticker, period="1y", interval="1d", progress=False, timeout=10)
             
-            if df.empty or len(df) < 151: continue
+            if df is None or df.empty:
+                failures += 1
+                continue
+            if len(df) < 151: continue
             if isinstance(df.columns, pd.MultiIndex): df.columns = df.columns.get_level_values(0)
 
             price = float(df['Close'].iloc[-1])
@@ -112,7 +101,16 @@ def run_scanner():
                     "Insider": insider,
                     "News": news
                 })
-        except: continue
+        except Exception as e:
+            failures += 1
+            print(f"{ticker}: error ({e})")
+
+    # Too many failures = blocked data source. Fail instead of publishing a partial result.
+    print(f"Data failures: {failures}/{len(tickers)}")
+    if failures > 0.10 * len(tickers):
+        print("ERROR: too many data failures - aborting")
+        sys.exit(1)
+    print(f"Found {len(results)} matching stocks")
 
     # בניית ה-HTML
     if results:
@@ -120,6 +118,8 @@ def run_scanner():
         table_html = df_res.to_html(escape=False, index=False)
     else:
         table_html = "<h3 style='text-align:center;'>No stocks currently approaching MA150 from below (0-5% range).</h3>"
+
+    list_note = "".join(f"<br>{n} list not updated today; using the copy saved on {d}" for n, d in list_notes)
 
     full_html = f"""
     <html>
@@ -139,7 +139,7 @@ def run_scanner():
         <div class="card">
             <h1>📉 Under-MA150 Recovery Scanner</h1>
             <p style="text-align:center; color:#666;">Showing stocks approaching MA150 from below (within 5% range)<br>
-            Last Scan: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} UTC</p>
+            Scanned {len(tickers)} stocks · Last Scan: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} UTC{list_note}</p>
             {table_html}
         </div>
     </body>
